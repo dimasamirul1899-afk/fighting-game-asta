@@ -2,5 +2,8 @@
   { "name": "1-fight.jpg", "query": "?shot=fight" },
   { "name": "2-select.jpg", "query": "?shot=select" },
   { "name": "3-clash.jpg", "query": "?shot=clash" },
-  { "name": "4-ko.jpg", "query": "?shot=ko" }
+  { "name": "4-ko.jpg", "query": "?shot=ko" },
+  { "name": "5-special-clash.jpg", "query": "?shot=special-clash" },
+  { "name": "6-sweep.jpg", "query": "?shot=sweep" }
 ]
+

@@ -8,9 +8,28 @@ export function makePilot(reactionFrames) {
   return { cool: 0, plan: null, reaction: reactionFrames ?? 14 };
 }
 
+function pickCloseAttack(input, toward, cornered, rng) {
+  const roll = rng();
+  if (roll < 0.45) {
+    input.jab = true;
+  } else if (roll < 0.65) {
+    input.crouch = true;
+    input.block = true;
+    input.heavy = true;
+    input.sweep = true;
+  } else if (roll < 0.85 || cornered) {
+    input.heavy = true;
+  } else {
+    input[toward] = true;
+  }
+}
+
 /** One frame of input for `me` against `foe`. Deterministic given the same seed. */
 export function pilotInput(pilot, me, foe, rng) {
-  const input = { left: false, right: false, jump: false, block: false, jab: false, heavy: false, special: false };
+  const input = {
+    left: false, right: false, jump: false, block: false, crouch: false,
+    jab: false, heavy: false, sweep: false, special: false,
+  };
   if (me.busy || me.health <= 0) return input;
   const gap = Math.abs(foe.x - me.x);
   const toward = foe.x > me.x ? 'right' : 'left';
@@ -20,10 +39,11 @@ export function pilotInput(pilot, me, foe, rng) {
     pilot.cool -= 1;
     return input;
   }
-  // Foe is mid-swing and close: block it sometimes, jump over it rarely.
+  // Foe is mid-swing and close: crouch-guard sometimes so both highs and sweeps are blocked.
   if (foe.state === 'attack' && gap < 130 && rng() < 0.45) {
     input[away] = true;
     input.block = true;
+    input.crouch = true;
     pilot.cool = pilot.reaction;
     return input;
   }
@@ -37,12 +57,9 @@ export function pilotInput(pilot, me, foe, rng) {
     if (rng() < 0.03) input.jump = true;
     return input;
   }
-  // In range: pick a poke. Heavy when the foe just whiffed or is cornered.
+  // In range: mix jabs, low sweeps, and heavy launchers.
   const cornered = foe.x < STAGE_LEFT + 30 || foe.x > STAGE_RIGHT - 30;
-  const roll = rng();
-  if (roll < 0.55) input.jab = true;
-  else if (roll < 0.8 || cornered) input.heavy = true;
-  else input[toward] = true;
+  pickCloseAttack(input, toward, cornered, rng);
   pilot.cool = pilot.reaction + Math.floor(rng() * 14);
   return input;
 }

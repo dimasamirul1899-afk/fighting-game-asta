@@ -7,8 +7,14 @@ import { moveFor, moveTotal } from './moves.js';
 export const STATE = {
   IDLE: 'idle', WALK: 'walk', JUMP: 'jump', CROUCH: 'crouch',
   BLOCK: 'block', ATTACK: 'attack', HIT: 'hit', BLOCKSTUN: 'blockstun',
-  KO: 'ko', WIN: 'win',
+  KNOCKDOWN: 'knockdown', GETUP: 'getup', KO: 'ko', WIN: 'win',
 };
+
+const BUSY_STATES = new Set([
+  STATE.ATTACK, STATE.HIT, STATE.BLOCKSTUN,
+  STATE.KNOCKDOWN, STATE.GETUP, STATE.KO, STATE.WIN,
+]);
+const INVULNERABLE_STATES = new Set([STATE.KNOCKDOWN, STATE.GETUP, STATE.KO]);
 
 let nextId = 1;
 
@@ -36,7 +42,11 @@ export class Fighter {
   }
 
   get width() { return FIGHTER_W; }
-  get height() { return this.state === STATE.CROUCH ? CROUCH_H : FIGHTER_H; }
+  get height() {
+    if (this.state === STATE.CROUCH) return CROUCH_H;
+    if (this.state === STATE.ATTACK && this.moveKind === 'sweep') return CROUCH_H;
+    return FIGHTER_H;
+  }
 
   /** The body box the opponent's hitboxes test against. */
   hurtbox() {
@@ -44,8 +54,10 @@ export class Fighter {
   }
 
   get onGround() { return this.y <= 0; }
-  get busy() { return [STATE.ATTACK, STATE.HIT, STATE.BLOCKSTUN, STATE.KO, STATE.WIN].includes(this.state); }
+  get busy() { return BUSY_STATES.has(this.state); }
   get blocking() { return this.state === STATE.BLOCK || this.state === STATE.CROUCH; }
+  /** Knocked-down, getting-up, and KO'd fighters cannot be struck again. */
+  get invulnerable() { return INVULNERABLE_STATES.has(this.state); }
 
   setState(state) {
     this.state = state;
@@ -99,13 +111,21 @@ export class Fighter {
     this.meter = Math.max(0, Math.min(MAX_METER, this.meter + amount));
   }
 
-  takeHit(damage, knockback, stun, launched) {
+  /** Apply a landed hit: stun, launch, or trip into knockdown (or KO at 0 HP). */
+  takeHit(damage, knockback, stun, launched, knockdown = false) {
     this.health = Math.max(0, this.health - damage);
     this.vx = knockback;
     if (launched) this.vy = -6.5;
+    else if (knockdown) this.vy = -3.8;
     this.move = null;
     this.moveKind = null;
-    this.setState(this.health <= 0 ? STATE.KO : STATE.HIT);
+    if (this.health <= 0) {
+      this.setState(STATE.KO);
+    } else if (knockdown) {
+      this.setState(STATE.KNOCKDOWN);
+    } else {
+      this.setState(STATE.HIT);
+    }
     this.stunLeft = stun;
   }
 

@@ -8,9 +8,11 @@ import { endFrame, installKeyboard, readInputs, wasPressed } from './input.js';
 import { makePilot, pilotInput } from './ai.js';
 import { stageShot } from './shots.js';
 import { sfx, toggleMute, unlockAudio } from './audio.js';
+import { mulberry32 } from './random.js';
 
 const SCALE = 1280 / VIEW_W;
 const STEP_MS = 1000 / 60;
+const seedRng = mulberry32(20261129);
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -39,7 +41,7 @@ function startFight() {
   const ids = ['ember', 'tide'];
   const c1 = game.select.locked[0] ?? ids[game.select.cursor[0]];
   const c2 = game.select.locked[1] ?? ids[game.select.cursor[1]];
-  game.match = new Match(c1, c2, (Math.random() * 1e9) | 0);
+  game.match = new Match(c1, c2, ((seedRng() * 1e9) | 0) ^ game.frame);
   game.ghost = { p1: 1, p2: 1 };
   game.screen = 'fight';
 }
@@ -81,7 +83,7 @@ function updateFight() {
   const inputs = readInputs();
   const p1in = inputs.p1;
   const p2in = game.cpu
-    ? pilotInput(game.pilots.p2, game.match.p2, game.match.p1, Math.random)
+    ? pilotInput(game.pilots.p2, game.match.p2, game.match.p1, game.match.rng)
     : inputs.p2;
   game.match.step(p1in, p2in);
   // Health bars drain toward the real value instead of snapping.
@@ -107,20 +109,26 @@ function update() {
   else if (game.screen === 'winner') updateWinner();
 }
 
+function drawPauseOverlay() {
+  ctx.fillStyle = 'rgba(20, 10, 28, 0.6)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.textAlign = 'center';
+  ctx.font = '900 48px "Trebuchet MS", sans-serif';
+  ctx.fillStyle = '#ffd23e';
+  ctx.fillText('PAUSED', VIEW_W / 2, 260);
+  ctx.font = 'bold 18px "Trebuchet MS", sans-serif';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('P / ESC to resume · M to mute', VIEW_W / 2, 296);
+  ctx.font = '14px "Trebuchet MS", sans-serif';
+  ctx.fillStyle = '#e8dcc0';
+  ctx.fillText('P1: A/D · W jump · S crouch/block · F jab · G heavy · S+G sweep · H special', VIEW_W / 2, 332);
+  ctx.fillText('P2: ←/→ · ↑ jump · ↓ crouch/block · , jab · . heavy · ↓+. sweep · / special', VIEW_W / 2, 354);
+}
+
 function render() {
   ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
   drawScene(ctx, game, game.frame);
-  if (game.paused && game.screen === 'fight') {
-    ctx.fillStyle = 'rgba(20, 10, 28, 0.6)';
-    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-    ctx.textAlign = 'center';
-    ctx.font = '900 48px "Trebuchet MS", sans-serif';
-    ctx.fillStyle = '#ffd23e';
-    ctx.fillText('PAUSED', VIEW_W / 2, 260);
-    ctx.font = 'bold 18px "Trebuchet MS", sans-serif';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText('P / ESC to resume · M to mute', VIEW_W / 2, 300);
-  }
+  if (game.paused && game.screen === 'fight') drawPauseOverlay();
 }
 
 installKeyboard();
@@ -135,6 +143,7 @@ if (shot) {
   game.match = staged.match ?? null;
   game.select = staged.select ?? game.select;
   game.ghost = staged.ghost;
+  game.frame = staged.frame ?? (staged.match?.totalSteps ?? 0);
   render();
   window.__shotReady = true;
 } else {

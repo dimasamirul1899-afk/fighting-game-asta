@@ -3,28 +3,46 @@
 // reads the game state and never changes it.
 import { CHARACTERS, FIGHTER_H, FLOOR_Y, MAX_HEALTH, MAX_METER, VIEW_H, VIEW_W } from './config.js';
 import { STATE } from './fighter.js';
+import { mulberry32 } from './random.js';
 
-// Deterministic skyline, built once from a fixed seed so every run agrees.
-function seededBuildings(seed, count, baseY, minH, maxH) {
-  let a = seed;
-  const next = () => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+// Deterministic skyline, rooftops, and ambient particles built from fixed seeds.
+function seededBuildings(seed, count, minH, maxH) {
+  const next = mulberry32(seed);
   const out = [];
   let x = -20;
   for (let i = 0; i < count; i += 1) {
     const w = 34 + next() * 56;
     const h = minH + next() * (maxH - minH);
-    out.push({ x, w, h, lit: next() });
+    const roof = next() < 0.55 ? 'gable' : 'flat';
+    const spire = next() < 0.35;
+    out.push({ x, w, h, roof, spire, lit: next() });
     x += w + 4 + next() * 14;
   }
   return out;
 }
-const SKYLINE_FAR = seededBuildings(7, 16, 0, 60, 150);
-const SKYLINE_NEAR = seededBuildings(21, 12, 0, 90, 200);
+
+function seededStageParticles(seed, count, kind) {
+  const next = mulberry32(seed);
+  const out = [];
+  for (let i = 0; i < count; i += 1) {
+    out.push({
+      x0: next() * VIEW_W,
+      y0: kind === 'ember' ? FLOOR_Y - next() * 240 : 120 + next() * (FLOOR_Y - 150),
+      vx: kind === 'ember' ? (next() - 0.5) * 0.35 : (next() - 0.5) * 0.5,
+      vy: kind === 'ember' ? -(0.35 + next() * 0.55) : (next() - 0.5) * 0.2,
+      size: kind === 'ember' ? 1.5 + next() * 2 : 2 + next() * 1.8,
+      phase: next() * Math.PI * 2,
+      color: kind === 'ember' ? (next() < 0.5 ? '#ff8c2a' : '#ffd23e') : '#d8ff8a',
+    });
+  }
+  return out;
+}
+
+const DISTANT_ROOFS = seededBuildings(3, 18, 120, 230);
+const SKYLINE_FAR = seededBuildings(7, 16, 60, 150);
+const SKYLINE_NEAR = seededBuildings(21, 12, 90, 200);
+const STAGE_EMBERS = seededStageParticles(101, 22, 'ember');
+const STAGE_FIREFLIES = seededStageParticles(202, 16, 'firefly');
 const LANTERNS = [120, 250, 480, 700, 850].map((x, i) => ({ x, len: 46 + (i % 3) * 22, hue: i % 2 ? '#ff9d3c' : '#ff5a5a' }));
 
 function roundRect(ctx, x, y, w, h, r) {
@@ -37,7 +55,55 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function drawStage(ctx, frame) {
+function drawRoofSilhouette(ctx, b, fill) {
+  const topY = FLOOR_Y - b.h;
+  ctx.fillStyle = fill;
+  ctx.fillRect(b.x, topY, b.w, b.h);
+  if (b.roof === 'gable') {
+    ctx.beginPath();
+    ctx.moveTo(b.x - 5, topY + 2);
+    ctx.lineTo(b.x + b.w / 2, topY - 16);
+    ctx.lineTo(b.x + b.w + 5, topY + 2);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (b.spire) {
+    ctx.fillRect(b.x + b.w * 0.5 - 1.5, topY - 26, 3, 14);
+  }
+}
+
+function drawStageAmbience(ctx, frame) {
+  for (const e of STAGE_EMBERS) {
+    const span = 260;
+    const rawY = ((FLOOR_Y - e.y0) - frame * e.vy) % span;
+    const y = FLOOR_Y - ((rawY + span) % span);
+    const x = ((e.x0 + frame * e.vx + Math.sin(frame * 0.05 + e.phase) * 10) % VIEW_W + VIEW_W) % VIEW_W;
+    const fade = Math.max(0, 1 - (FLOOR_Y - y) / span);
+    ctx.globalAlpha = 0.45 + fade * 0.45;
+    ctx.fillStyle = e.color;
+    ctx.beginPath();
+    ctx.arc(x, y, e.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  for (const f of STAGE_FIREFLIES) {
+    const x = ((f.x0 + frame * f.vx + Math.sin(frame * 0.03 + f.phase) * 18) % VIEW_W + VIEW_W) % VIEW_W;
+    const y = f.y0 + Math.cos(frame * 0.04 + f.phase) * 12;
+    const pulse = 0.25 + 0.75 * (0.5 + 0.5 * Math.sin(frame * 0.09 + f.phase));
+    ctx.globalAlpha = pulse * 0.4;
+    ctx.fillStyle = '#d8ff8a';
+    ctx.beginPath();
+    ctx.arc(x, y, f.size * 3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = '#fff9c4';
+    ctx.beginPath();
+    ctx.arc(x, y, f.size * 0.85, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawSkyAndCelestials(ctx) {
   const sky = ctx.createLinearGradient(0, 0, 0, FLOOR_Y);
   sky.addColorStop(0, '#241536');
   sky.addColorStop(0.55, '#6e2b4e');
@@ -45,7 +111,25 @@ function drawStage(ctx, frame) {
   sky.addColorStop(1, '#ffb347');
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, VIEW_W, FLOOR_Y + 4);
-  // Low sun.
+  // Twilight moon high on the left sky.
+  const moonGlow = ctx.createRadialGradient(196, 86, 12, 196, 86, 78);
+  moonGlow.addColorStop(0, 'rgba(235, 240, 255, 0.55)');
+  moonGlow.addColorStop(0.5, 'rgba(200, 210, 248, 0.18)');
+  moonGlow.addColorStop(1, 'rgba(180, 190, 240, 0)');
+  ctx.fillStyle = moonGlow;
+  ctx.beginPath();
+  ctx.arc(196, 86, 78, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#eef2ff';
+  ctx.beginPath();
+  ctx.arc(196, 86, 26, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(130, 140, 180, 0.25)';
+  ctx.beginPath();
+  ctx.arc(189, 80, 6, 0, Math.PI * 2);
+  ctx.arc(204, 93, 4, 0, Math.PI * 2);
+  ctx.fill();
+  // Low sun on the right horizon.
   const sun = ctx.createRadialGradient(716, 128, 8, 716, 128, 90);
   sun.addColorStop(0, 'rgba(255, 236, 180, 0.95)');
   sun.addColorStop(0.4, 'rgba(255, 190, 90, 0.55)');
@@ -56,21 +140,25 @@ function drawStage(ctx, frame) {
   ctx.beginPath();
   ctx.arc(716, 128, 34, 0, Math.PI * 2);
   ctx.fill();
-  // Skyline, far then near.
+}
+
+function drawSkylineLayers(ctx) {
+  for (const b of DISTANT_ROOFS) drawRoofSilhouette(ctx, b, '#4b284d');
   ctx.fillStyle = '#3a2140';
   for (const b of SKYLINE_FAR) ctx.fillRect(b.x, FLOOR_Y - b.h, b.w, b.h);
-  ctx.fillStyle = '#2a1630';
   for (const b of SKYLINE_NEAR) {
-    ctx.fillRect(b.x, FLOOR_Y - b.h, b.w, b.h);
+    drawRoofSilhouette(ctx, b, '#2a1630');
     ctx.fillStyle = 'rgba(255, 205, 110, 0.75)';
     for (let wy = FLOOR_Y - b.h + 12; wy < FLOOR_Y - 14; wy += 22) {
       if (((wy * 7 + b.x) % 13) < 6) ctx.fillRect(b.x + 6, wy, 5, 7);
     }
-    ctx.fillStyle = '#2a1630';
   }
-  // Hanging lanterns, swaying gently.
+}
+
+function drawLanterns(ctx, frame) {
   for (const l of LANTERNS) {
     const sway = Math.sin(frame / 55 + l.x) * 5;
+    const flicker = 0.85 + 0.14 * Math.sin(frame * 0.23 + l.x * 0.13) + 0.08 * Math.cos(frame * 0.41 + l.x);
     const topX = l.x + sway * 0.4;
     const botX = l.x + sway;
     ctx.strokeStyle = '#1c1024';
@@ -79,11 +167,14 @@ function drawStage(ctx, frame) {
     ctx.moveTo(topX, 0);
     ctx.lineTo(botX, l.len);
     ctx.stroke();
-    const glow = ctx.createRadialGradient(botX, l.len + 12, 2, botX, l.len + 12, 34);
-    glow.addColorStop(0, 'rgba(255, 170, 70, 0.5)');
+    const glowR = 36 * flicker;
+    const glow = ctx.createRadialGradient(botX, l.len + 12, 2, botX, l.len + 12, glowR);
+    glow.addColorStop(0, `rgba(255, 188, 90, ${(0.56 * flicker).toFixed(3)})`);
     glow.addColorStop(1, 'rgba(255, 170, 70, 0)');
     ctx.fillStyle = glow;
-    ctx.fillRect(botX - 34, l.len - 22, 68, 68);
+    ctx.beginPath();
+    ctx.arc(botX, l.len + 12, glowR, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = l.hue;
     ctx.beginPath();
     ctx.ellipse(botX, l.len + 12, 11, 14, 0, 0, Math.PI * 2);
@@ -92,7 +183,9 @@ function drawStage(ctx, frame) {
     ctx.fillRect(botX - 11, l.len + 2, 22, 4);
     ctx.fillRect(botX - 11, l.len + 22, 22, 4);
   }
-  // Rooftop platform.
+}
+
+function drawRooftopAndTorches(ctx, frame) {
   ctx.fillStyle = '#4a2c17';
   ctx.fillRect(0, FLOOR_Y, VIEW_W, VIEW_H - FLOOR_Y);
   ctx.fillStyle = '#6b4423';
@@ -101,9 +194,15 @@ function drawStage(ctx, frame) {
   ctx.fillRect(0, FLOOR_Y, VIEW_W, 6);
   ctx.fillStyle = 'rgba(255, 200, 120, 0.16)';
   ctx.fillRect(0, FLOOR_Y + 6, VIEW_W, 3);
-  // Edge torches.
   for (const tx of [46, VIEW_W - 46]) {
     const fl = 12 + Math.sin(frame / 6 + tx) * 3;
+    const tGlow = ctx.createRadialGradient(tx, FLOOR_Y - 28, 2, tx, FLOOR_Y - 28, 30 + fl * 0.8);
+    tGlow.addColorStop(0, 'rgba(255, 165, 60, 0.45)');
+    tGlow.addColorStop(1, 'rgba(255, 140, 40, 0)');
+    ctx.fillStyle = tGlow;
+    ctx.beginPath();
+    ctx.arc(tx, FLOOR_Y - 28, 30 + fl * 0.8, 0, Math.PI * 2);
+    ctx.fill();
     ctx.fillStyle = '#3a2210';
     ctx.fillRect(tx - 4, FLOOR_Y - 26, 8, 26);
     ctx.fillStyle = '#ff8c2a';
@@ -119,6 +218,14 @@ function drawStage(ctx, frame) {
   }
 }
 
+function drawStage(ctx, frame) {
+  drawSkyAndCelestials(ctx);
+  drawSkylineLayers(ctx);
+  drawLanterns(ctx, frame);
+  drawRooftopAndTorches(ctx, frame);
+  drawStageAmbience(ctx, frame);
+}
+
 /** Limb as a thick line with a round cap. */
 function limb(ctx, x1, y1, x2, y2, w, color) {
   ctx.strokeStyle = color;
@@ -130,16 +237,85 @@ function limb(ctx, x1, y1, x2, y2, w, color) {
   ctx.stroke();
 }
 
+function drawFlatKoPose(ctx, c) {
+  ctx.fillStyle = c.dark;
+  roundRect(ctx, -52, -14, 104, 26, 12);
+  ctx.fill();
+  ctx.fillStyle = c.main;
+  roundRect(ctx, -46, -26, 62, 22, 10);
+  ctx.fill();
+  ctx.fillStyle = c.skin;
+  ctx.beginPath();
+  ctx.arc(34, -16, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = c.hair;
+  ctx.beginPath();
+  ctx.arc(30, -22, 10, Math.PI, 0);
+  ctx.fill();
+}
+
+function drawKnockdownPose(ctx, c, frame) {
+  ctx.fillStyle = c.dark;
+  limb(ctx, -18, -10, 14, -22, 9, c.dark);
+  limb(ctx, 14, -22, 26, -4, 9, c.dark);
+  limb(ctx, -18, -10, 18, -8, 9, c.dark);
+  ctx.fillStyle = c.main;
+  roundRect(ctx, -44, -24, 42, 18, 8);
+  ctx.fill();
+  ctx.fillStyle = c.skin;
+  limb(ctx, -28, -16, -48, -6, 7, c.skin);
+  ctx.beginPath();
+  ctx.arc(-44, -28, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = c.hair;
+  ctx.beginPath();
+  ctx.arc(-46, -33, 9, Math.PI, 0);
+  ctx.fill();
+  for (let s = 0; s < 2; s += 1) {
+    const a = frame * 0.2 + s * Math.PI;
+    ctx.fillStyle = '#ffd23e';
+    ctx.beginPath();
+    ctx.arc(-42 + Math.cos(a) * 12, -46 + Math.sin(a) * 4, 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawFighterLegs(ctx, f, c, frame, hipY, crouched, sweeping) {
+  const stepPhase = f.state === STATE.WALK ? Math.sin(frame / 5) * 10 : 0;
+  const legSpread = crouched ? 16 : 12;
+  ctx.fillStyle = c.dark;
+  if (sweeping) {
+    const kickReach = f.attackActive ? 54 : 26;
+    limb(ctx, -4, hipY, -16, 0, 9, c.dark);
+    limb(ctx, 4, hipY, kickReach, -5, 9, c.dark);
+    ctx.fillStyle = '#241a12';
+    ctx.fillRect(-23, -7, 16, 7);
+    ctx.fillRect(kickReach - 6, -10, 15, 7);
+    if (f.attackActive) {
+      ctx.strokeStyle = f.charId === 'ember' ? 'rgba(255, 179, 71, 0.85)' : 'rgba(127, 227, 255, 0.85)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(10, -10, 48, -0.25, 0.35);
+      ctx.stroke();
+    }
+    return;
+  }
+  limb(ctx, 0, hipY, -legSpread + stepPhase, 0, 9, c.dark);
+  limb(ctx, 0, hipY, legSpread - stepPhase, 0, 9, c.dark);
+  ctx.fillStyle = '#241a12';
+  ctx.fillRect(-legSpread + stepPhase - 7, -7, 16, 7);
+  ctx.fillRect(legSpread - stepPhase - 7, -7, 16, 7);
+}
+
 /** One duelist, drawn facing right in local space; the caller flips for P2. */
 function drawFighter(ctx, f, frame) {
   const c = CHARACTERS[f.charId];
   const bob = f.state === STATE.IDLE || f.state === STATE.WALK ? Math.sin((frame + f.id * 13) / 14) * 2 : 0;
-  const crouched = f.state === STATE.CROUCH;
+  const sweeping = f.state === STATE.ATTACK && f.moveKind === 'sweep';
+  const crouched = f.state === STATE.CROUCH || sweeping || f.state === STATE.GETUP;
   const hipY = (crouched ? -36 : -56) + bob * 0.4;
   const shoulderY = hipY - (crouched ? 26 : 36);
   const headY = shoulderY - 20;
-  const lean = f.state === STATE.HIT ? -14 : f.state === STATE.WALK ? 5 : f.state === STATE.ATTACK ? 8 : 0;
-  const front = 1; // local space always faces right; caller mirrors
 
   ctx.save();
   ctx.translate(f.x, FLOOR_Y - f.y);
@@ -148,34 +324,22 @@ function drawFighter(ctx, f, frame) {
   ctx.scale(f.facing * figureScale, figureScale);
 
   if (f.state === STATE.KO) {
-    // Lying flat on the platform.
-    ctx.fillStyle = c.dark;
-    roundRect(ctx, -52, -14, 104, 26, 12);
-    ctx.fill();
-    ctx.fillStyle = c.main;
-    roundRect(ctx, -46, -26, 62, 22, 10);
-    ctx.fill();
-    ctx.fillStyle = c.skin;
-    ctx.beginPath();
-    ctx.arc(34, -16, 11, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = c.hair;
-    ctx.beginPath();
-    ctx.arc(30, -22, 10, Math.PI, 0);
-    ctx.fill();
+    if (f.onGround) {
+      drawFlatKoPose(ctx, c);
+      ctx.restore();
+      return;
+    }
+    ctx.translate(0, -48);
+    ctx.rotate(-0.65);
+    ctx.translate(0, 48);
+  }
+  if (f.state === STATE.KNOCKDOWN) {
+    drawKnockdownPose(ctx, c, frame);
     ctx.restore();
     return;
   }
 
-  // Legs.
-  const stepPhase = f.state === STATE.WALK ? Math.sin(frame / 5) * 10 : 0;
-  const legSpread = crouched ? 16 : 12;
-  ctx.fillStyle = c.dark;
-  limb(ctx, 0, hipY, -legSpread + stepPhase, 0, 9, c.dark);
-  limb(ctx, 0, hipY, legSpread - stepPhase, 0, 9, c.dark);
-  ctx.fillStyle = '#241a12';
-  ctx.fillRect(-legSpread + stepPhase - 7, -7, 16, 7);
-  ctx.fillRect(legSpread - stepPhase - 7, -7, 16, 7);
+  drawFighterLegs(ctx, f, c, frame, hipY, crouched, sweeping);
   // Torso: a gi top with a belt and the fighter's trim.
   ctx.fillStyle = c.main;
   ctx.beginPath();
@@ -261,6 +425,10 @@ function drawFighter(ctx, f, frame) {
         ctx.stroke();
       }
       limb(ctx, shX, shY + 8, 4, shY + 22, 8, skin);
+    } else if (f.moveKind === 'sweep') {
+      // Brace back with one hand while sweeping low.
+      limb(ctx, shX, shY, -18, 0, 8, skin);
+      limb(ctx, shX, shY + 6, 16, shY + 12, 8, skin);
     } else {
       // Special: both hands forward, charging glow.
       limb(ctx, shX, shY, 26, shY, 9, skin);
@@ -274,7 +442,10 @@ function drawFighter(ctx, f, frame) {
       ctx.arc(34, shY + 4, glowR + 12, 0, Math.PI * 2);
       ctx.fill();
     }
-  } else if (f.state === STATE.HIT) {
+  } else if (f.state === STATE.GETUP) {
+    limb(ctx, shX, shY, 16, 0, 8, skin);
+    limb(ctx, shX, shY + 6, 18, shY + 2, 8, skin);
+  } else if (f.state === STATE.HIT || f.state === STATE.KO) {
     limb(ctx, shX, shY, -14, shY - 14, 8, skin);
     limb(ctx, shX, shY + 8, -10, shY + 22, 8, skin);
   } else if (f.state === STATE.WIN) {
@@ -288,8 +459,6 @@ function drawFighter(ctx, f, frame) {
     limb(ctx, shX, shY + 8, 14, shY + 8 + guard, 8, skin);
   }
   ctx.restore();
-  void lean;
-  void front;
 }
 
 function drawProjectile(ctx, p) {
@@ -519,8 +688,8 @@ function drawTitle(ctx, frame) {
   }
   ctx.font = '15px "Trebuchet MS", sans-serif';
   ctx.fillStyle = '#e8dcc0';
-  ctx.fillText('P1: A/D move · W jump · S block · F jab · G heavy · H special (50 meter)', VIEW_W / 2, 350);
-  ctx.fillText('P2: ←/→ move · ↑ jump · ↓ block · , jab · . heavy · / special (50 meter)', VIEW_W / 2, 374);
+  ctx.fillText('P1: A/D move · W jump · S crouch/block · F jab · G heavy · S+G sweep · H special (50 meter)', VIEW_W / 2, 350);
+  ctx.fillText('P2: ←/→ move · ↑ jump · ↓ crouch/block · , jab · . heavy · ↓+. sweep · / special (50 meter)', VIEW_W / 2, 374);
   ctx.fillText('Best of 3 rounds · 60 seconds a round · First to 2 round wins', VIEW_W / 2, 404);
   ctx.fillStyle = '#c9b18a';
   ctx.fillText('An original game — no borrowed characters, art or music.', VIEW_W / 2, 440);
@@ -641,7 +810,7 @@ function drawWinner(ctx, match, frame) {
 export function drawScene(ctx, game, frame) {
   ctx.save();
   if (game.match && game.match.shake > 0.5) {
-    ctx.translate((Math.random() - 0.5) * game.match.shake, (Math.random() - 0.5) * game.match.shake);
+    ctx.translate(Math.sin(frame * 1.9) * game.match.shake * 0.5, Math.cos(frame * 2.7) * game.match.shake * 0.5);
   }
   drawStage(ctx, frame);
   if (game.screen === 'title') {
@@ -650,6 +819,10 @@ export function drawScene(ctx, game, frame) {
     drawSelect(ctx, game.select);
   } else if (game.screen === 'fight' || game.screen === 'winner') {
     const m = game.match;
+    if (m.phase === 'end' && m.koSlowT > 0) {
+      ctx.fillStyle = 'rgba(20, 8, 28, 0.24)';
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    }
     // Soft shadows ground the fighters on the platform.
     for (const f of [m.p1, m.p2]) {
       const h = Math.max(0, f.y);
@@ -665,7 +838,15 @@ export function drawScene(ctx, game, frame) {
     drawHUD(ctx, m, game.ghost);
     if (m.announceT > 0 && m.phase !== 'done') {
       const sub = m.phase === 'intro' ? 'First to 2 round wins' : m.phase === 'end' && m.winner ? `${CHARACTERS[m.winner.charId].name} takes the round` : '';
-      banner(ctx, m.announce, sub, 1 - m.announceT / 135);
+      const koBoost = m.phase === 'end' && m.koSlowT > 0 ? 1.2 : 1;
+      ctx.save();
+      if (koBoost !== 1) {
+        ctx.translate(VIEW_W / 2, 210);
+        ctx.scale(koBoost, koBoost);
+        ctx.translate(-VIEW_W / 2, -210);
+      }
+      banner(ctx, m.announce, sub, 1 - m.announceT / 145);
+      ctx.restore();
     }
     if (game.screen === 'winner') drawWinner(ctx, m, frame);
   }

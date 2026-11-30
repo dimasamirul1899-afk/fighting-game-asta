@@ -2,28 +2,23 @@
 // hitstop, screen shake and particles. Nothing here touches the DOM or the
 // canvas; the renderer reads the public fields each frame.
 import {
-  CROUCH_H, FIGHTER_H, FLOOR_Y, GRAVITY, JUMP_SPEED, MAX_HEALTH,
+  FIGHTER_H, FLOOR_Y, GRAVITY, JUMP_SPEED,
   ROUND_SECONDS, ROUNDS_TO_WIN, STAGE_LEFT, STAGE_RIGHT, VIEW_W, WALK_SPEED,
 } from './config.js';
 import { Fighter, STATE } from './fighter.js';
 import { moveTotal } from './moves.js';
 import { sfx } from './audio.js';
+import { mulberry32 } from './random.js';
 
-/** Small deterministic generator so staged scenes replay exactly. */
-export function mulberry32(seed) {
-  let a = seed >>> 0;
-  return function rng() {
-    a |= 0; a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
+export { mulberry32 };
 
 const INTRO_FRAMES = 75;
-const END_FRAMES = 135;
-const CHIP = { jab: 0, heavy: 1, special: 1, air: 0 };
-const HITSTOP = { jab: 4, heavy: 7, special: 6, air: 5 };
+const END_FRAMES = 145;
+const KO_SLOW_FRAMES = 42;
+const KO_SLOW_SCALE = 0.25;
+const GETUP_FRAMES = 16;
+const CHIP = { jab: 0, heavy: 1, sweep: 1, special: 1, air: 0 };
+const HITSTOP = { jab: 4, heavy: 7, sweep: 6, special: 6, air: 5 };
 
 export class Match {
   constructor(charP1, charP2, seed) {
@@ -38,6 +33,8 @@ export class Match {
     this.timer = ROUND_SECONDS * 60;
     this.hitstop = 0;
     this.shake = 0;
+    this.koSlowT = 0;
+    this.totalSteps = 0;
     this.winner = null;
     this.announce = 'ROUND 1';
     this.announceT = INTRO_FRAMES;
@@ -52,6 +49,7 @@ export class Match {
     this.timer = ROUND_SECONDS * 60;
     this.hitstop = 0;
     this.shake = 0;
+    this.koSlowT = 0;
     this.timeUp = false;
     this.phase = 'intro';
     this.phaseT = 0;
@@ -73,62 +71,74 @@ export class Match {
 
   /** One fixed step. Inputs are the per-frame shapes from input.js or ai.js. */
   step(in1, in2) {
+    this.totalSteps += 1;
     this.phaseT += 1;
     if (this.announceT > 0) this.announceT -= 1;
-    if (this.shake > 0) this.shake *= 0.86;
 
     if (this.phase === 'intro') {
+      if (this.shake > 0) this.shake *= 0.86;
       if (this.phaseT >= INTRO_FRAMES) {
         this.phase = 'fight';
         this.announce = 'FIGHT!';
         this.announceT = 45;
         sfx.round();
       }
-      this.updateParticles();
+      this.updateParticles(1);
       return;
     }
     if (this.phase === 'end') {
-      this.updateParticles();
-      this.updateProjectiles();
-      if (this.phaseT >= END_FRAMES) {
-        if (!this.winner) {
-          // A draw replays the same round; nobody takes a win.
-          this.resetRound();
-        } else if (this.winner.wins >= ROUNDS_TO_WIN) {
-          this.phase = 'done';
-        } else {
-          this.round += 1;
-          this.resetRound();
-        }
-      }
+      this.stepEndPhase();
       return;
     }
     if (this.phase === 'done') {
-      this.updateParticles();
+      if (this.shake > 0) this.shake *= 0.86;
+      this.updateParticles(1);
       return;
     }
 
     // Fight phase.
+    if (this.shake > 0) this.shake *= 0.86;
     if (this.timer > 0) {
       this.timer -= 1;
       if (this.timer === 0) this.finishByTimeout();
     }
     if (this.phase !== 'fight') {
-      this.updateParticles();
+      this.updateParticles(1);
       return;
     }
     if (this.hitstop > 0) {
       this.hitstop -= 1;
-      this.updateParticles();
+      this.updateParticles(1);
       return;
     }
     this.faceEachOther();
     this.updateFighter(this.p1, in1, this.p2);
     this.updateFighter(this.p2, in2, this.p1);
     this.separateBodies();
-    this.updateProjectiles();
-    this.updateParticles();
+    this.updateProjectiles(1);
+    this.updateParticles(1);
     this.decayCombos();
+  }
+
+  /** Advance round-end slow-motion, KO fall, and round transition. */
+  stepEndPhase() {
+    const dt = this.koSlowT > 0 ? KO_SLOW_SCALE : 1;
+    if (this.koSlowT > 0) this.koSlowT -= 1;
+    if (this.shake > 0) this.shake *= Math.pow(0.86, dt);
+    if (this.p1.state === STATE.KO || !this.p1.onGround) this.integrateMotion(this.p1, dt);
+    if (this.p2.state === STATE.KO || !this.p2.onGround) this.integrateMotion(this.p2, dt);
+    this.updateParticles(dt);
+    this.updateProjectiles(dt);
+    if (this.phaseT < END_FRAMES) return;
+    if (!this.winner) {
+      // A draw replays the same round; nobody takes a win.
+      this.resetRound();
+    } else if (this.winner.wins >= ROUNDS_TO_WIN) {
+      this.phase = 'done';
+    } else {
+      this.round += 1;
+      this.resetRound();
+    }
   }
 
   faceEachOther() {
@@ -143,6 +153,7 @@ export class Match {
   updateFighter(f, input, foe) {
     f.stateT += 1;
     if (f.comboT > 0) f.comboT -= 1;
+    const wantsSweep = Boolean(input.sweep || ((input.crouch || input.block) && input.heavy));
 
     switch (f.state) {
       case STATE.IDLE:
@@ -159,9 +170,10 @@ export class Match {
           sfx.special();
           break;
         }
+        if (wantsSweep) { f.tryStartMove('sweep'); break; }
         if (input.heavy) { f.tryStartMove('heavy'); break; }
         if (input.jab) { f.tryStartMove('jab'); break; }
-        if (input.block) { f.setState(STATE.CROUCH); break; }
+        if (input.crouch || input.block) { f.setState(STATE.CROUCH); break; }
         if (input.left || input.right) {
           const want = input.left ? -1 : 1;
           if (want !== f.facing) { f.setState(STATE.BLOCK); break; }
@@ -181,9 +193,27 @@ export class Match {
         }
         break;
       }
-      case STATE.CROUCH:
+      case STATE.CROUCH: {
+        if (wantsSweep) {
+          f.tryStartMove('sweep');
+          break;
+        }
+        if (input.special && f.meter >= 50) {
+          f.tryStartMove('special');
+          sfx.special();
+          break;
+        }
+        if (!input.crouch && !input.block) {
+          f.setState(STATE.IDLE);
+        }
+        break;
+      }
       case STATE.BLOCK: {
-        if (!input.block && !(input.left && f.facing === 1) && !(input.right && f.facing === -1)) {
+        if (wantsSweep) {
+          f.tryStartMove('sweep');
+          break;
+        }
+        if (!input.block && !input.crouch && !(input.left && f.facing === 1) && !(input.right && f.facing === -1)) {
           f.setState(STATE.IDLE);
         }
         break;
@@ -206,14 +236,33 @@ export class Match {
         if (f.stunLeft <= 0) f.setState(STATE.IDLE);
         break;
       }
+      case STATE.KNOCKDOWN: {
+        if (f.onGround) {
+          f.stunLeft -= 1;
+          if (f.stunLeft <= 0) {
+            f.setState(STATE.GETUP);
+            f.stunLeft = GETUP_FRAMES;
+          }
+        }
+        break;
+      }
+      case STATE.GETUP: {
+        f.stunLeft -= 1;
+        if (f.stunLeft <= 0) f.setState(STATE.IDLE);
+        break;
+      }
       default:
         break;
     }
 
+    this.integrateMotion(f, 1);
+  }
+
+  integrateMotion(f, dt = 1) {
     // Gravity and floor.
     if (!f.onGround || f.vy !== 0) {
-      f.vy += GRAVITY;
-      f.y -= f.vy;
+      f.vy += GRAVITY * dt;
+      f.y -= f.vy * dt;
       if (f.y <= 0) {
         f.y = 0;
         f.vy = 0;
@@ -223,12 +272,15 @@ export class Match {
           f.moveKind = null;
           f.setState(STATE.IDLE);
           this.dust(f.x, FLOOR_Y);
+        } else if (f.state === STATE.KNOCKDOWN || f.state === STATE.KO) {
+          this.dust(f.x, FLOOR_Y);
         }
       }
     }
-    f.x += f.vx;
-    if (f.onGround && f.state !== STATE.HIT && f.state !== STATE.BLOCKSTUN) f.vx *= 0.6;
-    else f.vx *= 0.88;
+    f.x += f.vx * dt;
+    const groundedSlide = f.state === STATE.HIT || f.state === STATE.BLOCKSTUN || f.state === STATE.KNOCKDOWN || f.state === STATE.KO;
+    const damp = (f.onGround && !groundedSlide) ? 0.6 : 0.88;
+    f.vx *= dt === 1 ? damp : Math.pow(damp, dt);
     if (Math.abs(f.vx) < 0.05) f.vx = 0;
     f.x = Math.max(STAGE_LEFT, Math.min(STAGE_RIGHT, f.x));
   }
@@ -248,6 +300,14 @@ export class Match {
   /** The live hitbox of an attacking fighter, in screen pixels. */
   attackBox(f) {
     const front = f.x + f.facing * (f.width / 2);
+    if (f.moveKind === 'sweep') {
+      return {
+        x: f.facing === 1 ? front : front - f.move.range,
+        y: FLOOR_Y - f.y - 44,
+        w: f.move.range,
+        h: 40,
+      };
+    }
     const top = FLOOR_Y - f.y - FIGHTER_H;
     return {
       x: f.facing === 1 ? front : front - f.move.range,
@@ -262,17 +322,19 @@ export class Match {
   }
 
   tryMeleeHit(att, def) {
+    if (def.invulnerable) return;
     const box = this.attackBox(att);
     const hurt = def.hurtbox();
     const hb = { x: hurt.x, y: FLOOR_Y - def.y - def.height, w: hurt.w, h: def.height };
     if (!this.boxesHit(box, hb)) return;
     att.hasHit = true;
-    const blocked = def.blocking && def.facing * (att.x - def.x) > 0;
+    const facingAttacker = def.facing * (att.x - def.x) > 0;
+    const blocked = facingAttacker && (att.move.kind === 'sweep' ? def.state === STATE.CROUCH : def.blocking);
     this.applyHit(att, def, att.move, blocked, box.x + (att.facing === 1 ? box.w : 0));
   }
 
   applyHit(att, def, move, blocked, hitX) {
-    const hitY = FLOOR_Y - def.y - def.height * 0.6;
+    const hitY = move.kind === 'sweep' ? FLOOR_Y - def.y - 24 : FLOOR_Y - def.y - def.height * 0.6;
     if (blocked) {
       const chip = CHIP[move.kind] ?? 0;
       def.takeBlock(chip, move.knockback, move.blockstun);
@@ -282,17 +344,19 @@ export class Match {
       def.addMeter(3);
       return;
     }
-    def.takeHit(move.damage, att.facing * move.knockback, move.hitstun, move.launch === true);
+    def.takeHit(move.damage, att.facing * move.knockback, move.hitstun, move.launch === true, move.knockdown === true);
     att.combo += 1;
     att.comboT = 90;
     att.addMeter(move.meter);
     def.addMeter(4);
     this.hitstop = HITSTOP[move.kind] ?? 4;
-    this.shake = move.kind === 'heavy' ? 7 : 3;
-    this.sparks(hitX, hitY, att.charId === 'ember' ? '#ffb347' : '#7fe3ff', move.kind === 'heavy' ? 16 : 9);
+    this.shake = move.kind === 'heavy' ? 7 : move.kind === 'sweep' ? 6 : 3;
+    this.sparks(hitX, hitY, att.charId === 'ember' ? '#ffb347' : '#7fe3ff', move.kind === 'heavy' ? 16 : move.kind === 'sweep' ? 14 : 9);
+    if (move.knockdown) this.dust(def.x, FLOOR_Y);
     this.floater(hitX, hitY - 26, `-${move.damage}`, '#ffffff');
     if (att.combo >= 2) this.floater(att.x, FLOOR_Y - FIGHTER_H - 44, `${att.combo} HITS`, '#ffd23e');
     if (move.kind === 'heavy') sfx.heavy();
+    else if (move.kind === 'sweep') sfx.sweep();
     else sfx.jab();
     if (def.health <= 0 && this.phase === 'fight') this.finishRound(att, def);
   }
@@ -315,31 +379,26 @@ export class Match {
     });
   }
 
-  updateProjectiles() {
+  updateProjectiles(dt = 1) {
     for (const p of this.projectiles) {
-      p.x += p.vx;
+      p.x += p.vx * dt;
       if (p.x < -40 || p.x > VIEW_W + 40) p.dead = true;
     }
-    // Opposing bolts cancel each other in a clash.
+    // Opposing bolts cancel each other in a mid-air clash burst.
     for (let i = 0; i < this.projectiles.length; i += 1) {
       for (let j = i + 1; j < this.projectiles.length; j += 1) {
         const a = this.projectiles[i];
         const b = this.projectiles[j];
         if (a.dead || b.dead || a.owner === b.owner) continue;
         if (Math.abs(a.x - b.x) < a.radius + b.radius && Math.abs(a.y - b.y) < 40) {
-          a.dead = true;
-          b.dead = true;
-          this.sparks((a.x + b.x) / 2, (a.y + b.y) / 2, '#ffffff', 18);
-          this.hitstop = 5;
-          this.shake = 5;
-          sfx.clash();
+          this.resolveProjectileClash(a, b);
         }
       }
     }
     for (const p of this.projectiles) {
       if (p.dead) continue;
       const def = p.owner === this.p1 ? this.p2 : this.p1;
-      if (def.state === STATE.KO) continue;
+      if (def.invulnerable) continue;
       const hurt = def.hurtbox();
       const hb = { x: hurt.x, y: FLOOR_Y - def.y - def.height, w: hurt.w, h: def.height };
       if (p.x + p.radius > hb.x && p.x - p.radius < hb.x + hb.w && p.y > hb.y && p.y < hb.y + hb.h) {
@@ -352,6 +411,20 @@ export class Match {
     this.projectiles = this.projectiles.filter((p) => !p.dead);
   }
 
+  /** Cancel opposing projectiles in mid-air and burst dual-element clash sparks. */
+  resolveProjectileClash(a, b) {
+    a.dead = true;
+    b.dead = true;
+    const cx = (a.x + b.x) / 2;
+    const cy = (a.y + b.y) / 2;
+    this.sparks(cx, cy, a.charId === 'ember' ? '#ff8c2a' : '#2aa8ff', 11);
+    this.sparks(cx, cy, b.charId === 'ember' ? '#ff8c2a' : '#7fe3ff', 11);
+    this.sparks(cx, cy, '#ffffff', 12);
+    this.hitstop = 5;
+    this.shake = 5;
+    sfx.clash();
+  }
+
   finishByTimeout() {
     this.timeUp = true;
     const a = this.p1;
@@ -361,6 +434,7 @@ export class Match {
       this.announceT = 90;
       this.phase = 'end';
       this.phaseT = 0;
+      this.koSlowT = 0;
       this.winner = null;
       return;
     }
@@ -372,6 +446,14 @@ export class Match {
   finishRound(winner, loser, byTimeout = false) {
     loser.setState(STATE.KO);
     loser.move = null;
+    loser.moveKind = null;
+    if (!byTimeout) {
+      this.koSlowT = KO_SLOW_FRAMES;
+      loser.vy = Math.min(loser.vy, -4.5);
+      if (Math.abs(loser.vx) < 3) loser.vx = (loser.x >= winner.x ? 1 : -1) * 5;
+    } else {
+      this.koSlowT = 0;
+    }
     winner.setState(STATE.WIN);
     winner.wins += 1;
     this.winner = winner;
@@ -421,12 +503,12 @@ export class Match {
     this.particles.push({ kind: 'text', x, y, vx: 0, vy: -1.1, life: 40, max: 40, size: 16, color, grav: 0, text });
   }
 
-  updateParticles() {
+  updateParticles(dt = 1) {
     for (const p of this.particles) {
-      p.x += p.vx;
-      p.y += p.vy;
-      p.vy += p.grav;
-      p.life -= 1;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += p.grav * dt;
+      p.life -= dt;
     }
     this.particles = this.particles.filter((p) => p.life > 0);
   }

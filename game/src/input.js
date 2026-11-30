@@ -22,15 +22,19 @@ export function installKeyboard() {
   });
 }
 
-/** Read a binding map into the per-frame input shape the engine consumes. */
+/** Read a binding map into the per-frame input shape, including crouch + heavy sweep. */
 function readBindings(map) {
+  const crouch = down.has(map.block);
+  const heavy = pressed.has(map.heavy);
   return {
     left: down.has(map.left),
     right: down.has(map.right),
     jump: pressed.has(map.jump),
-    block: down.has(map.block),
+    block: crouch,
+    crouch,
     jab: pressed.has(map.jab),
-    heavy: pressed.has(map.heavy),
+    heavy,
+    sweep: crouch && heavy,
     special: pressed.has(map.special),
   };
 }

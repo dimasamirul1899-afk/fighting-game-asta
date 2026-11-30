@@ -1,8 +1,12 @@
 // Synthesised sound effects: every sound is built from oscillators and filtered
 // noise at run time, so the game ships no audio files and loads nothing.
 // The context only exists after a player gesture; staged screenshots run silent.
+import { mulberry32 } from './random.js';
+
 let ctx = null;
 let muted = false;
+// Deterministic RNG keeps noise-buffer synthesis free of Math.random.
+const noiseRng = mulberry32(9001);
 
 export function unlockAudio() {
   if (ctx) return;
@@ -49,7 +53,7 @@ function noise(dur, vol, lowpass) {
     const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i += 1) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    for (let i = 0; i < len; i += 1) data[i] = (noiseRng() * 2 - 1) * (1 - i / len);
     const src = ctx.createBufferSource();
     src.buffer = buf;
     const filter = ctx.createBiquadFilter();
@@ -68,6 +72,7 @@ function noise(dur, vol, lowpass) {
 export const sfx = {
   jab() { noise(0.07, 0.25, 1800); tone(180, 0.07, 'square', 0.12, 90); },
   heavy() { noise(0.14, 0.4, 900); tone(120, 0.16, 'sawtooth', 0.2, 45); },
+  sweep() { noise(0.12, 0.32, 1100); tone(150, 0.13, 'triangle', 0.18, 55); },
   block() { tone(1400, 0.05, 'square', 0.1, 900); noise(0.04, 0.12, 4000); },
   jump() { tone(280, 0.14, 'sine', 0.12, 620); },
   special() { noise(0.28, 0.3, 2400); tone(520, 0.28, 'sawtooth', 0.1, 140); },
