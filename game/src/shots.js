@@ -38,12 +38,13 @@ function closeInThen(match, step, p1Move, p2Move) {
   return { p1, p2 };
 }
 
-function stageFight() {
-  const match = new Match('ember', 'tide', 99);
+function stageFight(stageId = 'market') {
+  const match = new Match('ember', 'tide', 99, stageId);
+  spar(match, 95);
   runUntil(match, 600, (m, step) => closeInThen(m, step,
     () => { const i = blankInput(); i.heavy = true; return i; },
-    () => { const i = blankInput(); i.jab = true; return i; }),
-    (m) => m.particles.some((p) => p.kind === 'spark' && p.life > p.max - 3) && m.hitstop > 0);
+    () => blankInput()),
+    (m) => m.hitstop > 0 && m.hitstop <= 5 && m.particles.some((p) => p.kind === 'ring'));
   return { screen: 'fight', match, ghost: { p1: match.p1.health / 100, p2: match.p2.health / 100 } };
 }
 
@@ -58,8 +59,8 @@ function spar(match, steps) {
   }
 }
 
-function stageClash() {
-  const match = new Match('ember', 'tide', 7);
+function stageClash(stageId = 'rooftop') {
+  const match = new Match('ember', 'tide', 7, stageId);
   // Phase 1: let the two spar for a while, so the FIGHT! banner is long gone
   // and the frame reads as a match in progress, not its opening.
   spar(match, 130);
@@ -80,13 +81,13 @@ function stageClash() {
   return { screen: 'fight', match, ghost: { p1: match.p1.health / 100, p2: match.p2.health / 100 } };
 }
 
-function stageKo() {
-  const match = new Match('ember', 'tide', 42);
+function stageKo(stageId = 'rooftop') {
+  const match = new Match('ember', 'tide', 42, stageId);
   match.p2.health = 8;
   runUntil(match, 600, (m, step) => closeInThen(m, step,
     () => { const i = blankInput(); i.heavy = true; return i; },
     () => blankInput()),
-    (m) => m.phase === 'end' && m.phaseT >= 8);
+    (m) => m.phase === 'end' && m.phaseT >= 14);
   return { screen: 'fight', match, ghost: { p1: 1, p2: 0.08 } };
 }
 
@@ -98,8 +99,8 @@ function jumpAway(me, foe) {
   return i;
 }
 
-function stageSpecialClash() {
-  const match = new Match('ember', 'tide', 17);
+function stageSpecialClash(stageId = 'rooftop') {
+  const match = new Match('ember', 'tide', 17, stageId);
   spar(match, 125);
   match.p1.meter = 50;
   match.p2.meter = 50;
@@ -119,13 +120,13 @@ function stageSpecialClash() {
     return { p1, p2 };
   }, (m) => {
     if (m.projectiles.length >= 2) fired = true;
-    return fired && m.projectiles.length === 0 && m.particles.some((p) => p.kind === 'ring');
+    return fired && m.projectiles.length === 0 && m.particles.some((p) => p.kind === 'ring' && p.life <= p.max - 6);
   });
   return { screen: 'fight', match, ghost: { p1: match.p1.health / 100, p2: match.p2.health / 100 } };
 }
 
-function stageSweep() {
-  const match = new Match('ember', 'tide', 55);
+function stageSweep(stageId = 'market') {
+  const match = new Match('ember', 'tide', 55, stageId);
   spar(match, 125);
   runUntil(match, 300, (m, step) => closeInThen(m, step,
     () => {
@@ -141,21 +142,32 @@ function stageSweep() {
   return { screen: 'fight', match, ghost: { p1: match.p1.health / 100, p2: match.p2.health / 100 } };
 }
 
-function stageSelect() {
+function stageSelect(stageId = 'market') {
   return {
     screen: 'select',
     match: null,
-    select: { cursor: [0, 1], locked: [null, null] },
+    select: { cursor: [0, 1], locked: [null, null], stage: stageId === 'market' ? 1 : 0 },
     ghost: { p1: 1, p2: 1 },
   };
 }
 
+const SHOT_STAGES = {
+  fight: 'market',
+  select: 'market',
+  clash: 'rooftop',
+  'special-clash': 'rooftop',
+  sweep: 'market',
+  ko: 'rooftop',
+};
+
 /** Build the frozen game state for a named scene. Unknown names stage the fight. */
-export function stageShot(name) {
-  if (name === 'select') return stageSelect();
-  if (name === 'clash') return stageClash();
-  if (name === 'special-clash') return stageSpecialClash();
-  if (name === 'sweep') return stageSweep();
-  if (name === 'ko') return stageKo();
-  return stageFight();
+export function stageShot(name, stageOverride = null) {
+  const validStage = stageOverride === 'rooftop' || stageOverride === 'market' ? stageOverride : null;
+  const stageId = validStage ?? SHOT_STAGES[name] ?? 'market';
+  if (name === 'select') return stageSelect(stageId);
+  if (name === 'clash') return stageClash(stageId);
+  if (name === 'special-clash') return stageSpecialClash(stageId);
+  if (name === 'sweep') return stageSweep(stageId);
+  if (name === 'ko') return stageKo(stageId);
+  return stageFight(stageId);
 }

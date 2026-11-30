@@ -18,11 +18,15 @@ const KO_SLOW_FRAMES = 42;
 const KO_SLOW_SCALE = 0.25;
 const GETUP_FRAMES = 16;
 const CHIP = { jab: 0, heavy: 1, sweep: 1, special: 1, air: 0 };
-const HITSTOP = { jab: 4, heavy: 7, sweep: 6, special: 6, air: 5 };
+const HITSTOP = { jab: 4, heavy: 8, sweep: 7, special: 7, air: 5 };
+const HIT_SHAKE = { jab: 4, heavy: 14, sweep: 11, special: 9, air: 5 };
+const HIT_SPARKS = { jab: 12, heavy: 24, sweep: 18, special: 20, air: 14 };
+const HIT_POWER = { jab: 1, heavy: 1.35, sweep: 1.15, special: 1.3, air: 1.05 };
 
 export class Match {
-  constructor(charP1, charP2, seed) {
+  constructor(charP1, charP2, seed, stageId = 'rooftop') {
     this.rng = mulberry32(seed ?? 12345);
+    this.stageId = stageId;
     this.p1 = new Fighter(charP1, 300, 1);
     this.p2 = new Fighter(charP2, VIEW_W - 300, -1);
     this.projectiles = [];
@@ -350,8 +354,9 @@ export class Match {
     att.addMeter(move.meter);
     def.addMeter(4);
     this.hitstop = HITSTOP[move.kind] ?? 4;
-    this.shake = move.kind === 'heavy' ? 7 : move.kind === 'sweep' ? 6 : 3;
-    this.sparks(hitX, hitY, att.charId === 'ember' ? '#ffb347' : '#7fe3ff', move.kind === 'heavy' ? 16 : move.kind === 'sweep' ? 14 : 9);
+    this.shake = HIT_SHAKE[move.kind] ?? 4;
+    const sparkColor = att.charId === 'ember' ? '#ffb347' : '#7fe3ff';
+    this.sparks(hitX, hitY, sparkColor, HIT_SPARKS[move.kind] ?? 12, HIT_POWER[move.kind] ?? 1);
     if (move.knockdown) this.dust(def.x, FLOOR_Y);
     this.floater(hitX, hitY - 26, `-${move.damage}`, '#ffffff');
     if (att.combo >= 2) this.floater(att.x, FLOOR_Y - FIGHTER_H - 44, `${att.combo} HITS`, '#ffd23e');
@@ -461,9 +466,15 @@ export class Match {
     this.phaseT = 0;
     this.announce = byTimeout ? 'TIME UP' : 'K.O.';
     this.announceT = END_FRAMES;
-    this.shake = 10;
-    this.sparks(loser.x, FLOOR_Y - 80, '#ffd23e', 26);
+    this.shake = byTimeout ? 8 : 20;
+    this.koBurst(loser.x, FLOOR_Y - 78, winner.charId === 'ember' ? '#ff8c2a' : '#7fe3ff');
     sfx.ko();
+  }
+
+  /** Multi-layered particle explosion on round K.O. */
+  koBurst(x, y, accentColor) {
+    this.sparks(x, y, '#ffd23e', 34, 1.65);
+    this.sparks(x, y, accentColor, 20, 1.4);
   }
 
   decayCombos() {
@@ -472,20 +483,31 @@ export class Match {
     }
   }
 
-  sparks(x, y, color, count) {
+  sparks(x, y, color, count, power = 1) {
     for (let i = 0; i < count; i += 1) {
       const angle = this.rng() * Math.PI * 2;
-      const speed = 1.5 + this.rng() * 6;
+      const speed = (2.2 + this.rng() * 7.2) * power;
       this.particles.push({
         kind: 'spark', x, y,
-        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 1,
-        life: 14 + Math.floor(this.rng() * 12), max: 26,
-        size: 3 + this.rng() * 4, color, grav: 0.12,
+        vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed - 1.1,
+        life: 14 + Math.floor(this.rng() * 14), max: 28,
+        size: (3 + this.rng() * 4.2) * Math.min(1.4, power), color, grav: 0.14,
       });
+      if (i % 3 === 0) {
+        this.particles.push({
+          kind: 'orb', x, y,
+          vx: Math.cos(angle) * speed * 0.65, vy: Math.sin(angle) * speed * 0.65 - 0.8,
+          life: 16 + Math.floor(this.rng() * 14), max: 30,
+          size: (2.8 + this.rng() * 3.5) * Math.min(1.5, power), color: i % 6 === 0 ? '#ffffff' : color, grav: 0.08,
+        });
+      }
     }
-    // A bright star flash at the impact point, so the hit reads at a glance.
-    this.particles.push({ kind: 'flash', x, y, vx: 0, vy: 0, life: 9, max: 9, size: 36, color: '#ffffff', grav: 0 });
-    this.particles.push({ kind: 'ring', x, y, vx: 0, vy: 0, life: 14, max: 14, size: 6, color, grav: 0 });
+    // A bright star flash and shockwave rings at the impact point, so hits read at a glance.
+    this.particles.push({ kind: 'flash', x, y, vx: 0, vy: 0, life: 10, max: 10, size: 38 * power, color: '#ffffff', grav: 0 });
+    this.particles.push({ kind: 'ring', x, y, vx: 0, vy: 0, life: 16, max: 16, size: 7 * power, color, grav: 0 });
+    if (power > 1.15) {
+      this.particles.push({ kind: 'ring', x, y, vx: 0, vy: 0, life: 12, max: 12, size: 12 * power, color: '#ffffff', grav: 0 });
+    }
   }
 
   dust(x, y) {

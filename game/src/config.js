@@ -16,6 +16,31 @@ export const ROUNDS_TO_WIN = 2;
 export const STAGE_LEFT = 70;
 export const STAGE_RIGHT = VIEW_W - 70;
 
+export const STAGES = [
+  {
+    id: 'rooftop',
+    name: 'LANTERN ROOFTOP',
+    subtitle: 'Dusk Skyline',
+    skyTop: '#241536',
+    skyBot: '#ffb347',
+    ground: '#4a2c17',
+    accent: '#ff9d3c',
+  },
+  {
+    id: 'market',
+    name: 'NIGHT MARKET',
+    subtitle: 'Midnight Lantern Alley',
+    skyTop: '#070b1c',
+    skyBot: '#244a63',
+    ground: '#182234',
+    accent: '#4fe3c1',
+  },
+];
+
+export function stageById(id) {
+  return STAGES.find((s) => s.id === id) ?? STAGES[0];
+}
+
 // Keyboard bindings: two players share one keyboard.
 export const KEYS_P1 = {
   left: 'KeyA', right: 'KeyD', jump: 'KeyW', block: 'KeyS',

@@ -1,11 +1,11 @@
 // Boot and the screens: title, character select, the fight itself, winner.
 // The match runs on a fixed 1/60 step; rendering follows the browser's frames.
 // With ?shot=<name> the page stages one frozen scene instead, for screenshots.
-import { VIEW_H, VIEW_W } from './config.js';
+import { STAGES, VIEW_H, VIEW_W } from './config.js';
 import { Match } from './engine.js';
 import { drawScene } from './render.js';
 import { endFrame, installKeyboard, readInputs, wasPressed } from './input.js';
-import { makePilot, pilotInput } from './ai.js';
+import { makePilot, pilotInput, resetPilot } from './ai.js';
 import { stageShot } from './shots.js';
 import { sfx, toggleMute, unlockAudio } from './audio.js';
 import { mulberry32 } from './random.js';
@@ -22,7 +22,7 @@ canvas.height = 720;
 const game = {
   screen: 'title', // title | select | fight | winner
   match: null,
-  select: { cursor: [0, 0], locked: [null, null] },
+  select: { cursor: [0, 0], locked: [null, null], stage: 0 },
   cpu: false,
   paused: false,
   ghost: { p1: 1, p2: 1 },
@@ -32,7 +32,7 @@ const game = {
 
 function startSelect(cpu) {
   game.cpu = cpu;
-  game.select = { cursor: [0, 1], locked: [null, null] };
+  game.select = { cursor: [0, 1], locked: [null, null], stage: game.select.stage ?? 0 };
   game.screen = 'select';
   sfx.select();
 }
@@ -41,7 +41,9 @@ function startFight() {
   const ids = ['ember', 'tide'];
   const c1 = game.select.locked[0] ?? ids[game.select.cursor[0]];
   const c2 = game.select.locked[1] ?? ids[game.select.cursor[1]];
-  game.match = new Match(c1, c2, ((seedRng() * 1e9) | 0) ^ game.frame);
+  const stageId = STAGES[game.select.stage ?? 0]?.id ?? 'rooftop';
+  game.match = new Match(c1, c2, ((seedRng() * 1e9) | 0) ^ game.frame, stageId);
+  game.pilots.p2 = makePilot(16);
   game.ghost = { p1: 1, p2: 1 };
   game.screen = 'fight';
 }
@@ -51,9 +53,19 @@ function updateTitle() {
   else if (wasPressed('KeyC')) startSelect(true);
 }
 
+function handleStageSelect(select) {
+  if (wasPressed('KeyW') || wasPressed('KeyS') || wasPressed('ArrowUp') || wasPressed('ArrowDown') || wasPressed('Tab')) {
+    select.stage = (select.stage + 1) % STAGES.length;
+    sfx.select();
+  }
+  if (wasPressed('Digit1')) { select.stage = 0; sfx.select(); }
+  if (wasPressed('Digit2')) { select.stage = 1; sfx.select(); }
+}
+
 function updateSelect() {
   const ids = ['ember', 'tide'];
   const s = game.select;
+  handleStageSelect(s);
   if (s.locked[0] === null) {
     if (wasPressed('KeyA')) { s.cursor[0] = (s.cursor[0] + 1) % 2; sfx.select(); }
     if (wasPressed('KeyD')) { s.cursor[0] = (s.cursor[0] + 1) % 2; sfx.select(); }
@@ -95,6 +107,7 @@ function updateFight() {
 function updateWinner() {
   if (wasPressed('KeyR')) {
     game.match.resetMatch();
+    resetPilot(game.pilots.p2);
     game.ghost = { p1: 1, p2: 1 };
     game.screen = 'fight';
   } else if (wasPressed('Escape')) {
@@ -135,10 +148,11 @@ installKeyboard();
 window.addEventListener('pointerdown', unlockAudio);
 window.addEventListener('keydown', unlockAudio);
 
-const shot = new URLSearchParams(window.location.search).get('shot');
+const params = new URLSearchParams(window.location.search);
+const shot = params.get('shot');
 if (shot) {
   // A frozen staged scene: step the real match, draw once, stop.
-  const staged = stageShot(shot);
+  const staged = stageShot(shot, params.get('stage'));
   game.screen = staged.screen;
   game.match = staged.match ?? null;
   game.select = staged.select ?? game.select;

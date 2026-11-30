@@ -1,7 +1,7 @@
 // Everything the player sees: the dusk rooftop stage, the two duelists drawn
 // from code (no image assets), particles, HUD and every screen. The renderer
 // reads the game state and never changes it.
-import { CHARACTERS, FIGHTER_H, FLOOR_Y, MAX_HEALTH, MAX_METER, VIEW_H, VIEW_W } from './config.js';
+import { CHARACTERS, FIGHTER_H, FLOOR_Y, MAX_HEALTH, MAX_METER, STAGES, stageById, VIEW_H, VIEW_W } from './config.js';
 import { STATE } from './fighter.js';
 import { mulberry32 } from './random.js';
 
@@ -44,6 +44,29 @@ const SKYLINE_NEAR = seededBuildings(21, 12, 90, 200);
 const STAGE_EMBERS = seededStageParticles(101, 22, 'ember');
 const STAGE_FIREFLIES = seededStageParticles(202, 16, 'firefly');
 const LANTERNS = [120, 250, 480, 700, 850].map((x, i) => ({ x, len: 46 + (i % 3) * 22, hue: i % 2 ? '#ff9d3c' : '#ff5a5a' }));
+
+function seededStars(seed, count) {
+  const next = mulberry32(seed);
+  const out = [];
+  for (let i = 0; i < count; i += 1) {
+    out.push({
+      x: next() * VIEW_W,
+      y: 18 + next() * 210,
+      r: 0.8 + next() * 1.4,
+      phase: next() * Math.PI * 2,
+    });
+  }
+  return out;
+}
+
+const MARKET_STARS = seededStars(404, 42);
+const MARKET_MOTES = seededStageParticles(505, 24, 'ember');
+const MARKET_STALLS = [
+  { x: 40, w: 184, h: 158, awningA: '#b82a3a', awningB: '#f2dfb3', glow: '#ffbe55', label: 'NOODLES' },
+  { x: 248, w: 176, h: 146, awningA: '#1c7c7a', awningB: '#e8e4c8', glow: '#66f2d5', label: 'TEA' },
+  { x: 526, w: 186, h: 154, awningA: '#c45b22', awningB: '#f5dfb8', glow: '#ffd25a', label: 'LANTERNS' },
+  { x: 734, w: 186, h: 162, awningA: '#2c5b8c', awningB: '#dbe8f5', glow: '#84d8ff', label: 'CHARMS' },
+];
 
 function roundRect(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -110,7 +133,7 @@ function drawSkyAndCelestials(ctx) {
   sky.addColorStop(0.85, '#e2603a');
   sky.addColorStop(1, '#ffb347');
   ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, VIEW_W, FLOOR_Y + 4);
+  ctx.fillRect(-30, -30, VIEW_W + 60, FLOOR_Y + 34);
   // Twilight moon high on the left sky.
   const moonGlow = ctx.createRadialGradient(196, 86, 12, 196, 86, 78);
   moonGlow.addColorStop(0, 'rgba(235, 240, 255, 0.55)');
@@ -187,13 +210,13 @@ function drawLanterns(ctx, frame) {
 
 function drawRooftopAndTorches(ctx, frame) {
   ctx.fillStyle = '#4a2c17';
-  ctx.fillRect(0, FLOOR_Y, VIEW_W, VIEW_H - FLOOR_Y);
+  ctx.fillRect(-30, FLOOR_Y, VIEW_W + 60, VIEW_H - FLOOR_Y + 30);
   ctx.fillStyle = '#6b4423';
   for (let x = 0; x < VIEW_W; x += 96) ctx.fillRect(x, FLOOR_Y, 3, VIEW_H - FLOOR_Y);
   ctx.fillStyle = '#8a5a2e';
-  ctx.fillRect(0, FLOOR_Y, VIEW_W, 6);
+  ctx.fillRect(-30, FLOOR_Y, VIEW_W + 60, 6);
   ctx.fillStyle = 'rgba(255, 200, 120, 0.16)';
-  ctx.fillRect(0, FLOOR_Y + 6, VIEW_W, 3);
+  ctx.fillRect(-30, FLOOR_Y + 6, VIEW_W + 60, 3);
   for (const tx of [46, VIEW_W - 46]) {
     const fl = 12 + Math.sin(frame / 6 + tx) * 3;
     const tGlow = ctx.createRadialGradient(tx, FLOOR_Y - 28, 2, tx, FLOOR_Y - 28, 30 + fl * 0.8);
@@ -218,7 +241,223 @@ function drawRooftopAndTorches(ctx, frame) {
   }
 }
 
-function drawStage(ctx, frame) {
+function drawMarketSky(ctx, frame) {
+  const sky = ctx.createLinearGradient(0, 0, 0, FLOOR_Y);
+  sky.addColorStop(0, '#070b1c');
+  sky.addColorStop(0.5, '#10203b');
+  sky.addColorStop(0.85, '#183652');
+  sky.addColorStop(1, '#244a63');
+  ctx.fillStyle = sky;
+  ctx.fillRect(-30, -30, VIEW_W + 60, FLOOR_Y + 34);
+  for (const s of MARKET_STARS) {
+    const tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(frame * 0.06 + s.phase));
+    ctx.globalAlpha = tw;
+    ctx.fillStyle = '#dceaff';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // Pale silver-cyan crescent moon on the upper right.
+  const mx = 770;
+  const my = 78;
+  const halo = ctx.createRadialGradient(mx, my, 10, mx, my, 74);
+  halo.addColorStop(0, 'rgba(170, 235, 255, 0.42)');
+  halo.addColorStop(1, 'rgba(100, 180, 220, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(mx, my, 74, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e4f6ff';
+  ctx.beginPath();
+  ctx.arc(mx, my, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0c1830';
+  ctx.beginPath();
+  ctx.arc(mx + 9, my - 5, 21, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawMarketStalls(ctx, frame) {
+  // Distant market silhouettes behind the alley.
+  ctx.fillStyle = '#0d1a2e';
+  for (const b of SKYLINE_FAR) ctx.fillRect(b.x, FLOOR_Y - b.h * 1.3 - 60, b.w + 10, b.h * 1.3 + 60);
+
+  for (const st of MARKET_STALLS) {
+    const topY = FLOOR_Y - st.h;
+    // Wooden stall interior and warm back-glow.
+    ctx.fillStyle = '#141926';
+    ctx.fillRect(st.x, topY + 26, st.w, st.h - 26);
+    const stallGlow = ctx.createRadialGradient(st.x + st.w / 2, FLOOR_Y - 56, 8, st.x + st.w / 2, FLOOR_Y - 56, st.w * 0.62);
+    stallGlow.addColorStop(0, st.glow);
+    stallGlow.addColorStop(1, 'rgba(16, 24, 38, 0)');
+    ctx.globalAlpha = 0.28;
+    ctx.fillStyle = stallGlow;
+    ctx.fillRect(st.x, topY + 26, st.w, st.h - 26);
+    ctx.globalAlpha = 1;
+
+    // Stall counter and hanging wares silhouettes.
+    ctx.fillStyle = '#2d1c16';
+    ctx.fillRect(st.x + 8, FLOOR_Y - 46, st.w - 16, 46);
+    ctx.fillStyle = '#472c20';
+    ctx.fillRect(st.x + 4, FLOOR_Y - 50, st.w - 8, 6);
+    ctx.fillStyle = '#261813';
+    ctx.fillRect(st.x + 4, topY + 26, 8, st.h - 26);
+    ctx.fillRect(st.x + st.w - 12, topY + 26, 8, st.h - 26);
+
+    // Striped slanted awning.
+    const stripes = 6;
+    const sw = st.w / stripes;
+    for (let i = 0; i < stripes; i += 1) {
+      ctx.fillStyle = i % 2 === 0 ? st.awningA : st.awningB;
+      ctx.beginPath();
+      ctx.moveTo(st.x + i * sw, topY + 26);
+      ctx.lineTo(st.x + (i + 1) * sw, topY + 26);
+      ctx.lineTo(st.x + (i + 1) * sw + 4, topY);
+      ctx.lineTo(st.x + i * sw + 4, topY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(st.x + (i + 0.5) * sw, topY + 26, sw * 0.5, 0, Math.PI);
+      ctx.fill();
+    }
+
+    // Small glowing signboard hanging under the eaves.
+    const bx = st.x + st.w * 0.5;
+    const by = topY + 46 + Math.sin(frame * 0.04 + st.x) * 1.2;
+    ctx.fillStyle = '#1b141a';
+    roundRect(ctx, bx - 32, by - 10, 64, 18, 4);
+    ctx.fill();
+    ctx.strokeStyle = st.glow;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = st.glow;
+    ctx.font = 'bold 9px "Trebuchet MS", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(st.label, bx, by + 2);
+  }
+}
+
+function drawMarketLanternGarlands(ctx, frame) {
+  const strings = [
+    { x0: -10, y0: 108, x1: 495, y1: 142, sag: 28, count: 6 },
+    { x0: 465, y0: 142, x1: VIEW_W + 10, y1: 108, sag: 28, count: 6 },
+  ];
+  const palette = ['#ff6b4a', '#ffd23e', '#4fe3c1', '#ff9d3c'];
+  for (let sIdx = 0; sIdx < strings.length; sIdx += 1) {
+    const s = strings[sIdx];
+    ctx.strokeStyle = '#0e1320';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(s.x0, s.y0);
+    ctx.quadraticCurveTo((s.x0 + s.x1) / 2, (s.y0 + s.y1) / 2 + s.sag, s.x1, s.y1);
+    ctx.stroke();
+    for (let i = 1; i <= s.count; i += 1) {
+      const t = i / (s.count + 1);
+      const mt = 1 - t;
+      const cx = (s.x0 + s.x1) / 2;
+      const cy = (s.y0 + s.y1) / 2 + s.sag;
+      const lx = mt * mt * s.x0 + 2 * mt * t * cx + t * t * s.x1;
+      const ly = mt * mt * s.y0 + 2 * mt * t * cy + t * t * s.y1 + 14;
+      const sway = Math.sin(frame / 48 + i + sIdx * 3) * 3;
+      const hue = palette[(i + sIdx) % palette.length];
+      const pulse = 0.86 + 0.14 * Math.sin(frame * 0.18 + i * 1.7);
+      const glow = ctx.createRadialGradient(lx + sway, ly, 2, lx + sway, ly, 28 * pulse);
+      glow.addColorStop(0, hue);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.globalAlpha = 0.34 * pulse;
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(lx + sway, ly, 28 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = hue;
+      roundRect(ctx, lx + sway - 8, ly - 11, 16, 22, 6);
+      ctx.fill();
+      ctx.fillStyle = '#1d1424';
+      ctx.fillRect(lx + sway - 7, ly - 12, 14, 3);
+      ctx.fillRect(lx + sway - 7, ly + 9, 14, 3);
+      // Tassel.
+      ctx.strokeStyle = hue;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(lx + sway, ly + 12);
+      ctx.lineTo(lx + sway * 1.3, ly + 20);
+      ctx.stroke();
+    }
+  }
+}
+
+function drawMarketCobblesAndPosts(ctx, frame) {
+  // Wet stone walkway floor.
+  ctx.fillStyle = '#182234';
+  ctx.fillRect(-30, FLOOR_Y, VIEW_W + 60, VIEW_H - FLOOR_Y + 30);
+  ctx.fillStyle = '#26354d';
+  ctx.fillRect(-30, FLOOR_Y, VIEW_W + 60, 7);
+  // Subtle wet lantern reflections on the stones.
+  const refColors = ['rgba(255, 190, 85, 0.14)', 'rgba(79, 227, 193, 0.14)', 'rgba(255, 107, 74, 0.12)'];
+  for (let i = 0; i < 6; i += 1) {
+    const rx = 90 + i * 155;
+    ctx.fillStyle = refColors[i % refColors.length];
+    ctx.beginPath();
+    ctx.ellipse(rx, FLOOR_Y + 34, 48, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#0f1624';
+  for (let x = 0; x < VIEW_W; x += 64) ctx.fillRect(x, FLOOR_Y + 7, 2, VIEW_H - FLOOR_Y);
+  ctx.fillRect(-30, FLOOR_Y + 36, VIEW_W + 60, 2);
+
+  // Market stone lantern posts at stage bounds.
+  for (const tx of [46, VIEW_W - 46]) {
+    const pulse = 0.85 + 0.15 * Math.sin(frame / 7 + tx);
+    const glow = ctx.createRadialGradient(tx, FLOOR_Y - 34, 3, tx, FLOOR_Y - 34, 38 * pulse);
+    glow.addColorStop(0, 'rgba(79, 227, 193, 0.45)');
+    glow.addColorStop(1, 'rgba(79, 227, 193, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(tx, FLOOR_Y - 34, 38 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#2c394f';
+    ctx.fillRect(tx - 6, FLOOR_Y - 26, 12, 26);
+    ctx.fillRect(tx - 10, FLOOR_Y - 46, 20, 20);
+    ctx.fillStyle = '#66f2d5';
+    ctx.fillRect(tx - 5, FLOOR_Y - 42, 10, 12);
+    ctx.fillStyle = '#1b2434';
+    ctx.beginPath();
+    ctx.moveTo(tx - 15, FLOOR_Y - 46);
+    ctx.lineTo(tx, FLOOR_Y - 58);
+    ctx.lineTo(tx + 15, FLOOR_Y - 46);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // Floating warm & teal night motes.
+  for (let i = 0; i < MARKET_MOTES.length; i += 1) {
+    const e = MARKET_MOTES[i];
+    const span = 240;
+    const rawY = ((FLOOR_Y - e.y0) - frame * e.vy) % span;
+    const y = FLOOR_Y - ((rawY + span) % span);
+    const x = ((e.x0 + frame * e.vx + Math.sin(frame * 0.04 + e.phase) * 12) % VIEW_W + VIEW_W) % VIEW_W;
+    ctx.globalAlpha = 0.55;
+    ctx.fillStyle = i % 2 === 0 ? '#66f2d5' : '#ffd25a';
+    ctx.beginPath();
+    ctx.arc(x, y, e.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawNightMarketStage(ctx, frame) {
+  drawMarketSky(ctx, frame);
+  drawMarketStalls(ctx, frame);
+  drawMarketLanternGarlands(ctx, frame);
+  drawMarketCobblesAndPosts(ctx, frame);
+}
+
+function drawStage(ctx, frame, stageId = 'rooftop') {
+  if (stageId === 'market') {
+    drawNightMarketStage(ctx, frame);
+    return;
+  }
   drawSkyAndCelestials(ctx);
   drawSkylineLayers(ctx);
   drawLanterns(ctx, frame);
@@ -488,10 +727,17 @@ function drawParticles(ctx, particles) {
       ctx.strokeStyle = p.color;
       ctx.globalAlpha = alpha;
       ctx.lineWidth = p.size;
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(p.x - p.vx * 2.4, p.y - p.vy * 2.4);
+      ctx.moveTo(p.x - p.vx * 2.8, p.y - p.vy * 2.8);
       ctx.lineTo(p.x, p.y);
       ctx.stroke();
+    } else if (p.kind === 'orb') {
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * (0.4 + 0.6 * alpha), 0, Math.PI * 2);
+      ctx.fill();
     } else if (p.kind === 'flash') {
       // An eight-point star at the impact point.
       ctx.strokeStyle = p.color;
@@ -579,14 +825,16 @@ function healthBar(ctx, x, y, w, frac, ghostFrac, alignRight, color) {
 
 function drawHUD(ctx, match, ghost) {
   const { p1, p2 } = match;
+  const c1 = CHARACTERS[p1.charId];
+  const c2 = CHARACTERS[p2.charId];
   ctx.font = 'bold 15px "Trebuchet MS", sans-serif';
   ctx.textAlign = 'left';
   ctx.fillStyle = '#f5ecd7';
-  ctx.fillText('P1 · EMBER', 24, 24);
+  ctx.fillText(`P1 · ${c1.name}`, 24, 24);
   ctx.textAlign = 'right';
-  ctx.fillText('TIDE · P2', VIEW_W - 24, 24);
-  healthBar(ctx, 24, 32, 400, p1.health / MAX_HEALTH, ghost.p1, false, '#ff5a2a');
-  healthBar(ctx, VIEW_W - 24 - 400, 32, 400, p2.health / MAX_HEALTH, ghost.p2, true, '#2aa8ff');
+  ctx.fillText(`${c2.name} · P2`, VIEW_W - 24, 24);
+  healthBar(ctx, 24, 32, 400, p1.health / MAX_HEALTH, ghost.p1, false, c1.main);
+  healthBar(ctx, VIEW_W - 24 - 400, 32, 400, p2.health / MAX_HEALTH, ghost.p2, true, c2.main);
   // Round pips.
   for (let i = 0; i < 2; i += 1) {
     ctx.fillStyle = i < p1.wins ? '#ffd23e' : 'rgba(245, 236, 215, 0.35)';
@@ -749,38 +997,63 @@ function drawPortrait(ctx, charId, x, y, size, selected, locked) {
 }
 
 function drawSelect(ctx, select) {
-  ctx.fillStyle = 'rgba(20, 10, 28, 0.55)';
+  ctx.fillStyle = 'rgba(14, 10, 24, 0.58)';
   ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   ctx.textAlign = 'center';
   ctx.font = '900 44px "Trebuchet MS", sans-serif';
   ctx.fillStyle = '#ffd23e';
   ctx.lineWidth = 8;
   ctx.strokeStyle = '#1c1024';
-  ctx.strokeText('CHOOSE YOUR DUELIST', VIEW_W / 2, 90);
-  ctx.fillText('CHOOSE YOUR DUELIST', VIEW_W / 2, 90);
+  ctx.strokeText('CHOOSE YOUR DUELIST', VIEW_W / 2, 74);
+  ctx.fillText('CHOOSE YOUR DUELIST', VIEW_W / 2, 74);
   const ids = ['ember', 'tide'];
   for (let side = 0; side < 2; side += 1) {
     const cx = side === 0 ? 250 : VIEW_W - 250;
     const cursor = select.cursor[side];
     ctx.font = 'bold 20px "Trebuchet MS", sans-serif';
     ctx.fillStyle = '#f5ecd7';
-    ctx.fillText(side === 0 ? 'PLAYER 1' : 'PLAYER 2', cx, 140);
+    ctx.fillText(side === 0 ? 'PLAYER 1' : 'PLAYER 2', cx, 120);
     for (let i = 0; i < 2; i += 1) {
       const px = cx + (i === 0 ? -95 : 95);
-      drawPortrait(ctx, ids[i], px, 250, 150, cursor === i, select.locked[side] === ids[i]);
+      drawPortrait(ctx, ids[i], px, 224, 144, cursor === i, select.locked[side] === ids[i]);
     }
     const chosen = CHARACTERS[select.locked[side] ?? ids[cursor]];
     ctx.font = 'bold 17px "Trebuchet MS", sans-serif';
     ctx.fillStyle = chosen.accent;
-    ctx.fillText(chosen.fullName, cx, 370);
-    ctx.font = '15px "Trebuchet MS", sans-serif';
+    ctx.fillText(chosen.fullName, cx, 336);
+    ctx.font = '14px "Trebuchet MS", sans-serif';
     ctx.fillStyle = '#e8dcc0';
-    ctx.fillText(chosen.title, cx, 394);
-    ctx.fillText(side === 0 ? 'A/D choose · F lock in' : '←/→ choose · , lock in', cx, 430);
+    ctx.fillText(chosen.title, cx, 358);
+    ctx.fillText(side === 0 ? 'A/D choose · F lock in' : '←/→ choose · , lock in', cx, 382);
   }
-  ctx.font = 'bold 16px "Trebuchet MS", sans-serif';
-  ctx.fillStyle = '#c9b18a';
-  ctx.fillText('Same duelist twice is allowed — a mirror match.', VIEW_W / 2, 480);
+
+  // Stage selector bar.
+  const stageIdx = select.stage ?? 0;
+  ctx.font = 'bold 15px "Trebuchet MS", sans-serif';
+  ctx.fillStyle = '#f5ecd7';
+  ctx.fillText('STAGE (W/S, ↑/↓, or 1/2)', VIEW_W / 2, 424);
+  for (let i = 0; i < STAGES.length; i += 1) {
+    const st = STAGES[i];
+    const active = i === stageIdx;
+    const bx = VIEW_W / 2 + (i === 0 ? -155 : 155);
+    const by = 468;
+    const grad = ctx.createLinearGradient(bx - 130, by - 24, bx + 130, by + 24);
+    grad.addColorStop(0, st.skyTop);
+    grad.addColorStop(1, st.skyBot);
+    ctx.fillStyle = grad;
+    roundRect(ctx, bx - 130, by - 26, 260, 52, 10);
+    ctx.fill();
+    ctx.strokeStyle = active ? '#ffd23e' : '#5a4a6a';
+    ctx.lineWidth = active ? 4 : 2;
+    ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 15px "Trebuchet MS", sans-serif';
+    ctx.fillStyle = active ? '#ffd23e' : '#ffffff';
+    ctx.fillText(`${i + 1}. ${st.name}`, bx, by - 2);
+    ctx.font = '12px "Trebuchet MS", sans-serif';
+    ctx.fillStyle = '#e8dcc0';
+    ctx.fillText(st.subtitle, bx, by + 16);
+  }
 }
 
 function drawWinner(ctx, match, frame) {
@@ -808,11 +1081,14 @@ function drawWinner(ctx, match, frame) {
 
 /** Draw one frame of the whole game. `game` is the state object main.js owns. */
 export function drawScene(ctx, game, frame) {
+  const stage = stageById(game.match?.stageId ?? STAGES[game.select?.stage ?? 0]?.id);
+  ctx.fillStyle = stage.skyTop;
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
   ctx.save();
   if (game.match && game.match.shake > 0.5) {
-    ctx.translate(Math.sin(frame * 1.9) * game.match.shake * 0.5, Math.cos(frame * 2.7) * game.match.shake * 0.5);
+    ctx.translate(Math.sin(frame * 1.9) * game.match.shake * 0.85, Math.cos(frame * 2.7) * game.match.shake * 0.85);
   }
-  drawStage(ctx, frame);
+  drawStage(ctx, frame, stage.id);
   if (game.screen === 'title') {
     drawTitle(ctx, frame);
   } else if (game.screen === 'select') {
